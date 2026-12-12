@@ -1,0 +1,8 @@
+{
+  "name": "asistencia-oficina-2-4g",
+  "version": "2.0.0",
+  "description": "Control de asistencia con tolerancia, incidencias por quincena y beneficio de desayuno. Sin dependencias.",
+  "license": "MIT",
+  "scripts": { "test": "node --test", "simulate": "node simulate.js" },
+  "engines": { "node": ">=18" }
+}

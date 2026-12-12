@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Asistencia OFICINA 2.4G</title>
+<style>
+:root{--bg:#f1f5f9;--card:#fff;--tx:#0f172a;--mu:#64748b;--bd:#e2e8f0;--pr:#2563eb;--ok:#059669;--wa:#d97706;--er:#dc2626;--okb:#d1fae5;--wab:#fef3c7;--erb:#fee2e2}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#131c2e;--tx:#e2e8f0;--mu:#94a3b8;--bd:#25314a;--okb:#064e3b;--wab:#78350f;--erb:#7f1d1d}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:#0f172a;color:#fff;padding:12px 16px}.wrap{max-width:1000px;margin:0 auto}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+h1{font-size:18px;margin:0}h2{font-size:16px;margin:0 0 10px}small,.mu{color:var(--mu)}
+.net{margin-top:10px;padding:8px 12px;border-radius:10px;font-weight:600}.net.on{background:#065f46}.net.off{background:#991b1b}
+main{padding:16px}.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;margin-bottom:14px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.stat{text-align:center}.stat b{display:block;font-size:24px}
+button,input,select{font:inherit;padding:8px 10px;border-radius:9px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
+button{cursor:pointer;font-weight:600}button.p{background:var(--pr);color:#fff;border-color:var(--pr)}button.d{color:var(--er)}button:disabled{opacity:.4;cursor:not-allowed}
+.tabs button.on{background:var(--pr);color:#fff}form{display:grid;gap:8px;max-width:360px;margin:auto}
+table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;text-align:left;border-bottom:1px solid var(--bd)}th{color:var(--mu);font-size:12px}.sc{overflow-x:auto}
+.b{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700}.b.ok{background:var(--okb);color:var(--ok)}.b.wa{background:var(--wab);color:var(--wa)}.b.er{background:var(--erb);color:var(--er)}
+.clock{font-size:42px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums}.bar{height:8px;border-radius:9px;background:var(--bd);overflow:hidden}.bar i{display:block;height:100%}
+.punch{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.punch button{padding:14px;font-size:15px}
+.fb{padding:12px;border-radius:10px;margin-top:8px}.fb.ok{background:var(--okb)}.fb.wa{background:var(--wab)}.fb.er{background:var(--erb)}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none}#toast.show{opacity:1}
+#demo{background:#020617;color:#fbbf24;padding:6px 16px;font-size:12px}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="demo" hidden><div class="wrap row"><b>Modo demo</b>
+ <label><input type="checkbox" id="dWifi" checked> Wi-Fi OFICINA ON</label>
+ <select id="dTime"><option value="real">Hora real</option><option value="e:-6">Puntual (−6 min)</option><option value="e:3">Tolerancia (+3 min)</option><option value="e:12">Tardanza (+12 min)</option><option value="x:-20">Salida temprana (−20 min)</option></select>
+ <button id="dLoad">Cargar datos de ejemplo</button></div></div>
+<header><div class="wrap">
+ <div class="row"><div><h1>📶 Asistencia OFICINA 2.4G</h1><small id="qlabel"></small></div>
+ <div class="tabs"><button data-act="mode" data-v="worker" id="mW">Personal</button> <button data-act="mode" data-v="admin" id="mA">Administrador</button></div></div>
+ <div class="net on" id="net"></div></div></header>
+<main class="wrap" id="app"></main>
+<div id="toast"></div>
+<script src="src/rules.js"></script>
+<script>
+'use strict';
+const R = window.Rules, E = R.escapeHtml, $ = s => document.querySelector(s), KEY = 'asistencia_oficina_v2';
+const DEMO = new URLSearchParams(location.search).has('demo');
+let S, me = null, admin = false, mode = 'worker', tab = 'resumen', qsel = null, ip = null, fb = null, filter = '';
+const att = {}, demo = { wifi: true, t: 'real' };
+const ERR = { ALREADY_ENTERED: 'Ya marcaste tu entrada hoy.', ALREADY_EXITED: 'Ya marcaste tu salida hoy.', NO_ENTRY: 'Primero debes marcar tu entrada.' };
+const TYPE = { punctual: ['Puntual', 'ok'], tolerance: ['Tolerancia', 'wa'], late: ['Tardanza', 'er'] };
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const opts = () => ({ tolerance: S.settings.tolerance, maxIncidents: S.settings.max });
+const h12 = t => { if (!t) return '--:--'; let [h, m] = t.split(':').map(Number); return `${String(h % 12 || 12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3000); }
+
+function now() { // reloj real, o simulado solo en modo demo
+  const d = new Date(); if (!DEMO || demo.t === 'real') return d;
+  const [k, off] = demo.t.split(':'), w = me || S.workers[0], [H, M] = (k === 'x' ? w.exit : w.entry).split(':').map(Number);
+  d.setHours(H, M + +off, 15); return d;
+}
+const online = () => !(DEMO && !demo.wifi) && !(S.settings.enforceIp && S.settings.ips.length && !S.settings.ips.includes(ip));
+
+async function mk(name, dni, pin, entry, exit) { const salt = R.newSalt(); return { id: 'e' + Math.random().toString(36).slice(2, 9), name, dni, salt, hash: await R.hashPin(pin, salt), entry, exit }; }
+async function seed() {
+  const s = R.newSalt();
+  return { v: 2, settings: { tolerance: 5, max: 3, ips: [], enforceIp: false, adminSalt: s, adminHash: await R.hashPin('1234', s), defaultAdmin: true },
+    workers: [await mk('María Gómez', '74102938', '1111', '08:00', '17:00'), await mk('Luis Torres', '71928374', '2222', '08:00', '17:00'),
+      await mk('Juan Pérez', '72849102', '3333', '08:00', '17:00'), await mk('Carlos Ruiz', '45918273', '4444', '08:00', '17:00')], records: [] };
+}
+function loadDemo() { // genera días previos de la quincena usando las MISMAS reglas
+  const t = new Date(), prof = [[-5, -3, 0, -2], [3, -4, 0, -1], [4, 14, -2, 0, 2], [12, 16, 2, 0]];
+  const y = t.getFullYear(), m = t.getMonth(), from = t.getDate() <= 15 ? 1 : 16; let n = 0;
+  S.records = S.records.filter(r => r.q !== R.quincena(t).key);
+  for (let d = from; d < t.getDate(); d++) {
+    if ([0, 6].includes(new Date(y, m, d).getDay())) continue;
+    S.workers.slice(0, 4).forEach((w, i) => {
+      const [H, M] = w.entry.split(':').map(Number), a = R.punch(S.records, w, 'entry', new Date(y, m, d, H, M + prof[i][n % prof[i].length]), opts());
+      S.records.push(a.record); const [h2, m2] = w.exit.split(':').map(Number);
+      S.records[S.records.length - 1] = R.punch(S.records, w, 'exit', new Date(y, m, d, h2, m2 - (n % 3 === 0 ? 25 : 0)), opts()).record;
+    }); n++;
+  }
+  save(); render(); toast(n ? 'Datos de ejemplo cargados' : 'No hay días previos en esta quincena');
+}
+async function detectIp() { try { ip = (await (await fetch('https://api.ipify.org?format=json')).json()).ip; } catch { ip = null; } render(); }
+
+/* ---------- vistas ---------- */
+function view() {
+  if (mode === 'admin') return admin ? adminView() : adminLogin();
+  return me ? workerView() : workerLogin();
+}
+function workerLogin() {
+  const q = filter.toLowerCase(), list = S.workers.filter(w => !q || w.dni.includes(q) || w.name.toLowerCase().includes(q));
+  return `<div class="card"><form id="fLogin"><h2>Ingreso de personal</h2>
+  <input id="lq" placeholder="Buscar por nombre o DNI" value="${E(filter)}" autocomplete="off">
+  <select id="lw">${(list.length ? list : S.workers).map(w => `<option value="${w.id}">${E(w.name)} (DNI ${E(w.dni)})</option>`).join('')}</select>
+  <input id="lp" type="password" inputmode="numeric" maxlength="4" placeholder="PIN de 4 dígitos" autocomplete="off">
+  <button class="p">Ingresar</button></form></div>`;
+}
+function workerView() {
+  const d = now(), q = R.quincena(d), mine = S.records.filter(r => r.workerId === me.id).sort((a, b) => b.date.localeCompare(a.date));
+  const cur = mine.filter(r => r.q === q.key), s = R.summarize(cur), inc = s.incidents, max = S.settings.max, today = cur.find(r => r.date === R.iso(d));
+  const st = inc >= max ? ['er', '🚫 Sin desayuno', `Llegaste a ${inc}/${max} incidencias: pierdes el desayuno hasta la próxima quincena (salvo llegada puntual).`]
+    : inc === max - 1 ? ['wa', '⚠️ En riesgo', `Estás a 1 incidencia del límite (${inc}/${max}). Una más, aunque sea en tolerancia, y pierdes el desayuno.`]
+    : ['ok', '☕ Desayuno activo', `${inc}/${max} incidencias en la quincena.`];
+  return `<div class="card"><div class="row"><div><h2>${E(me.name)}</h2><small>DNI ${E(me.dni)} · Horario ${h12(me.entry)} – ${h12(me.exit)} · Tolerancia ${S.settings.tolerance} min</small></div><button data-act="logout">Salir</button></div></div>
+  <div class="card"><div class="clock" id="clock"></div><div class="mu" style="text-align:center" id="cdate"></div><div id="live" class="fb"></div>
+   <div class="punch"><button class="p" data-act="punch" data-v="entry" ${online() && !(today && today.entry) ? '' : 'disabled'}>Marcar ENTRADA${today && today.entry ? ' · ' + h12(today.entry) : ''}</button>
+   <button data-act="punch" data-v="exit" ${online() && today && today.entry && !today.exit ? '' : 'disabled'}>Marcar SALIDA${today && today.exit ? ' · ' + h12(today.exit) : ''}</button></div>
+   ${fb ? `<div class="fb ${fb[0]}"><b>${E(fb[1])}</b><br>${E(fb[2])}</div>` : ''}</div>
+  <div class="card"><div class="row"><h2>${E(q.label)}</h2><span class="b ${st[0]}">${st[1]}</span></div>
+   <div class="bar"><i style="width:${Math.min(100, inc / max * 100)}%;background:var(--${st[0]})"></i></div><p>${E(st[2])}</p>
+   <div class="grid"><div class="stat"><b>${s.punctual}</b>Puntuales</div><div class="stat"><b>${s.tolerance}</b>Tolerancia</div><div class="stat"><b>${s.late}</b>Tardanzas</div><div class="stat"><b>${s.breakfasts}</b>Desayunos</div></div></div>
+  <div class="card"><h2>Mi historial</h2><div class="sc"><table><tr><th>Fecha</th><th>Entrada</th><th>Llegada</th><th>Desayuno</th><th>Salida</th></tr>
+   ${mine.map(r => `<tr><td>${E(r.date)}</td><td>${h12(r.entry)}</td><td><span class="b ${TYPE[r.type][1]}">${TYPE[r.type][0]}${r.late ? ' +' + r.late + 'm' : ''}</span></td><td>${r.breakfast ? 'Sí' : 'No'}</td><td>${h12(r.exit)}${r.exitType === 'early' ? ' ⚠️' : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="mu">Sin marcaciones.</td></tr>'}</table></div></div>`;
+}
+function adminLogin() {
+  return `<div class="card"><form id="fAdmin"><h2>Acceso de administrador</h2><input id="ap" type="password" placeholder="PIN de administrador" autocomplete="off"><button class="p">Ingresar</button></form></div>`;
+}
+function adminView() {
+  const keys = [...new Set([R.quincena(now()).key, ...S.records.map(r => r.q)])].sort().reverse(); qsel = qsel || keys[0];
+  const tabs = ['resumen', 'detalle', 'config'].map(t => `<button data-act="tab" data-v="${t}" class="${tab === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join(' ');
+  const recs = S.records.filter(r => r.q === qsel);
+  const head = `<div class="card"><div class="row"><div class="tabs">${tabs}</div><div><select data-act="qsel">${keys.map(k => `<option ${k === qsel ? 'selected' : ''}>${k}</option>`).join('')}</select> <button data-act="csv">Exportar CSV</button> <button data-act="alogout">Salir</button></div></div></div>`;
+  const warn = S.settings.defaultAdmin ? `<div class="fb wa">⚠️ Sigues usando el PIN de administrador por defecto. Cámbialo en Config.</div>` : '';
+  if (tab === 'detalle') return head + `<div class="card sc"><table><tr><th>Fecha</th><th>Trabajador</th><th>Entrada</th><th>Llegada</th><th>Desayuno</th><th>Salida</th></tr>
+   ${recs.sort((a, b) => b.date.localeCompare(a.date)).map(r => { const w = S.workers.find(x => x.id === r.workerId); return `<tr><td>${E(r.date)}</td><td>${E(w ? w.name : '—')}</td><td>${h12(r.entry)}</td><td><span class="b ${TYPE[r.type][1]}">${TYPE[r.type][0]}${r.late ? ' +' + r.late + 'm' : ''}</span></td><td>${r.breakfast ? 'Sí' : 'No'}</td><td>${h12(r.exit)}${r.exitType === 'early' ? ' (temprana)' : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="mu">Sin registros.</td></tr>'}</table></div>`;
+  if (tab === 'config') { const c = S.settings; return head + warn + `<div class="card"><h2>Personal</h2><div class="sc"><table><tr><th>Nombre</th><th>DNI</th><th>Horario</th><th></th></tr>
+   ${S.workers.map(w => `<tr><td>${E(w.name)}</td><td>${E(w.dni)}</td><td>${w.entry}–${w.exit}</td><td><button class="d" data-act="del" data-v="${w.id}">Eliminar</button></td></tr>`).join('')}</table></div>
+   <form id="fAdd" style="max-width:none;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-top:10px"><input name="n" placeholder="Nombre" required><input name="d" placeholder="DNI (8 dígitos)" pattern="\\d{8}" required><input name="p" placeholder="PIN (4 dígitos)" pattern="\\d{4}" required><input name="e" type="time" value="08:00" required><input name="x" type="time" value="17:00" required><button class="p">Agregar</button></form></div>
+   <div class="card"><h2>Reglas y red</h2><form id="fCfg" style="max-width:none;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+   <label>Tolerancia (min)<input name="t" type="number" min="0" max="30" value="${c.tolerance}"></label><label>Incidencias máx.<input name="m" type="number" min="1" max="10" value="${c.max}"></label>
+   <label>IPs autorizadas (coma)<input name="i" value="${E(c.ips.join(', '))}" placeholder="${E(ip || '')}"></label><label><input name="f" type="checkbox" ${c.enforceIp ? 'checked' : ''}> Exigir IP de la oficina</label>
+   <label>Nuevo PIN admin<input name="a" type="password" inputmode="numeric" maxlength="8" placeholder="mín. 4 dígitos"></label><button class="p">Guardar</button></form>
+   <p class="mu">Un navegador no puede leer el nombre (SSID) del Wi-Fi: la red se valida por IP pública. Tu IP actual: <b>${E(ip || 'no detectada')}</b></p></div>
+   <div class="card"><h2>Datos</h2><button data-act="backup">Descargar respaldo</button> <label class="b"><input type="file" id="restore" accept=".json" hidden>Restaurar respaldo</label> <button class="d" data-act="reset">Borrar todo</button></div>`; }
+  return head + warn + `<div class="card sc"><h2>Resumen ${E(qsel)}</h2><table><tr><th>Trabajador</th><th>Punt.</th><th>Tol.</th><th>Tard.</th><th>Incid.</th><th>Desayunos</th><th>S. temp.</th><th>Estado</th></tr>
+   ${S.workers.map(w => { const s = R.summarize(recs.filter(r => r.workerId === w.id)), st = s.incidents >= S.settings.max ? ['er', 'Sin desayuno'] : s.incidents === S.settings.max - 1 ? ['wa', 'En riesgo'] : ['ok', 'OK'];
+     return `<tr><td><b>${E(w.name)}</b></td><td>${s.punctual}</td><td>${s.tolerance}</td><td>${s.late}</td><td>${s.incidents}/${S.settings.max}</td><td>${s.breakfasts}</td><td>${s.earlyExits}</td><td><span class="b ${st[0]}">${st[1]}</span></td></tr>`; }).join('')}</table></div>`;
+}
+
+/* ---------- ciclo de render ---------- */
+function render() {
+  const on = online(); $('#net').className = 'net ' + (on ? 'on' : 'off');
+  $('#net').textContent = on ? `Conectado a OFICINA 2.4G · marcación habilitada` : `Fuera de OFICINA 2.4G · marcación bloqueada`;
+  $('#qlabel').textContent = R.quincena(new Date()).label; $('#mW').className = mode === 'worker' ? 'p' : ''; $('#mA').className = mode === 'admin' ? 'p' : '';
+  const f = document.activeElement && document.activeElement.id; $('#app').innerHTML = view(); if (f && $('#' + f)) $('#' + f).focus(); tick();
+}
+function tick() {
+  const d = now(); if ($('#clock')) { $('#clock').textContent = d.toLocaleTimeString('es-PE'); $('#cdate').textContent = d.toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }); }
+  const l = $('#live'); if (!l || !me) return; const today = S.records.find(r => r.workerId === me.id && r.date === R.iso(d));
+  if (today && today.entry) { l.hidden = true; return; } l.hidden = false;
+  const e = R.evaluateEntry({ scheduled: me.entry, time: R.hhmm(d), prevIncidents: R.countIncidents(S.records, me.id, R.quincena(d).key), ...opts() });
+  const m = { punctual: ['ok', 'Llegada puntual · con desayuno'], tolerance: [e.breakfast ? 'wa' : 'er', `Tolerancia (+${e.late} min) · incidencia ${e.total}/${S.settings.max}${e.breakfast ? ' · con desayuno' : ' · SIN desayuno'}`], late: ['er', `Tardanza (+${e.late} min) · incidencia ${e.total}/${S.settings.max} · SIN desayuno`] }[e.type];
+  l.className = 'fb ' + m[0]; l.textContent = m[1];
+}
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); URL.revokeObjectURL(a.href); }
+
+/* ---------- eventos ---------- */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return; const v = b.dataset.v;
+  switch (b.dataset.act) {
+    case 'mode': mode = v; render(); break;
+    case 'logout': me = null; fb = null; render(); break;
+    case 'alogout': admin = false; render(); break;
+    case 'tab': tab = v; render(); break;
+    case 'punch': {
+      if (!online()) return toast('Conéctate a la red OFICINA 2.4G');
+      const r = R.punch(S.records, me, v, now(), opts()); if (!r.ok) return toast(ERR[r.error]);
+      const i = S.records.findIndex(x => x.id === r.record.id); i < 0 ? S.records.push(r.record) : S.records[i] = r.record; save();
+      if (v === 'entry') { const x = r.result; fb = x.type === 'punctual' ? ['ok', 'Entrada puntual', 'No sumas incidencias y tienes tu desayuno.'] : x.type === 'tolerance'
+        ? [x.breakfast ? 'wa' : 'er', `Tolerancia (+${x.late} min) · incidencia ${x.total}/${S.settings.max}`, x.breakfast ? 'Recibes desayuno hoy.' : 'Alcanzaste el límite: sin desayuno.']
+        : ['er', `Tardanza (+${x.late} min) · incidencia ${x.total}/${S.settings.max}`, 'Sin desayuno hoy.']; }
+      else fb = r.result.exitType === 'early' ? ['wa', 'Salida temprana registrada', 'Saliste antes de tu horario.'] : ['ok', 'Salida registrada', 'Jornada completada.'];
+      render(); break; }
+    case 'csv': { const rows = S.records.filter(r => r.q === qsel).sort((a, b) => a.date.localeCompare(b.date)).map(r => { const w = S.workers.find(x => x.id === r.workerId) || {};
+        return [w.dni, w.name, r.q, r.date, r.entry, r.late, r.type, r.breakfast ? 'SI' : 'NO', r.exit, r.exitType]; });
+      download(`asistencia_${qsel}.csv`, R.toCsv(['DNI', 'Trabajador', 'Quincena', 'Fecha', 'Entrada', 'Min_retraso', 'Tipo', 'Desayuno', 'Salida', 'Estado_salida'], rows), 'text/csv;charset=utf-8'); break; }
+    case 'del': if (S.workers.length > 1 && confirm('¿Eliminar trabajador y todos sus registros?')) { S.workers = S.workers.filter(w => w.id !== v); S.records = S.records.filter(r => r.workerId !== v); save(); render(); } break;
+    case 'backup': download(`respaldo_asistencia_${R.iso(new Date())}.json`, JSON.stringify(S, null, 2), 'application/json'); break;
+    case 'reset': if (confirm('Esto borra TODOS los datos. ¿Continuar?')) { S = await seed(); me = null; save(); render(); toast('Datos restablecidos'); } break;
+  }
+});
+document.addEventListener('input', e => { if (e.target.id === 'lq') { filter = e.target.value; render(); } });
+document.addEventListener('change', async e => {
+  if (e.target.dataset.act === 'qsel') { qsel = e.target.value; render(); }
+  if (e.target.id === 'restore') { try { const j = JSON.parse(await e.target.files[0].text()); if (j.v !== 2 || !j.workers || !j.records || !j.settings) throw 0; S = j; save(); render(); toast('Respaldo restaurado'); } catch { toast('Archivo de respaldo inválido'); } }
+});
+document.addEventListener('submit', async e => {
+  e.preventDefault(); const id = e.target.id, f = new FormData(e.target), t = Date.now();
+  if (id === 'fLogin') {
+    const w = S.workers.find(x => x.id === $('#lw').value); if (!w) return;
+    if (R.isLocked(att[w.id], t)) return toast('Demasiados intentos. Espera 1 minuto.');
+    if (await R.verifyPin($('#lp').value, w.salt, w.hash)) { att[w.id] = null; me = w; fb = null; render(); } else { att[w.id] = R.registerFailure(att[w.id], t); toast('PIN incorrecto'); $('#lp').value = ''; }
+  } else if (id === 'fAdmin') {
+    if (R.isLocked(att.admin, t)) return toast('Demasiados intentos. Espera 1 minuto.');
+    if (await R.verifyPin($('#ap').value, S.settings.adminSalt, S.settings.adminHash)) { att.admin = null; admin = true; render(); } else { att.admin = R.registerFailure(att.admin, t); toast('PIN incorrecto'); }
+  } else if (id === 'fAdd') {
+    const dni = f.get('d'); if (S.workers.some(w => w.dni === dni)) return toast('Ya existe un trabajador con ese DNI');
+    S.workers.push(await mk(f.get('n').trim(), dni, f.get('p'), f.get('e'), f.get('x'))); save(); render(); toast('Trabajador agregado');
+  } else if (id === 'fCfg') {
+    const c = S.settings; c.tolerance = +f.get('t'); c.max = +f.get('m'); c.enforceIp = !!f.get('f'); c.ips = f.get('i').split(',').map(s => s.trim()).filter(Boolean);
+    const p = f.get('a'); if (p) { if (!/^\d{4,8}$/.test(p)) return toast('El PIN debe tener 4 a 8 dígitos'); c.adminSalt = R.newSalt(); c.adminHash = await R.hashPin(p, c.adminSalt); c.defaultAdmin = false; }
+    save(); render(); toast('Configuración guardada');
+  }
+});
+if (DEMO) { $('#demo').hidden = false; $('#dWifi').onchange = e => { demo.wifi = e.target.checked; render(); }; $('#dTime').onchange = e => { demo.t = e.target.value; render(); }; $('#dLoad').onclick = loadDemo; }
+(async () => { try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; } if (!S || S.v !== 2) { S = await seed(); save(); } render(); setInterval(tick, 1000); detectIp(); })();
+</script>
+</body>
+</html>
